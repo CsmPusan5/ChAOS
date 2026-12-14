@@ -161,6 +161,7 @@ finish:
 
     if (success) print_summary();
 
+    ignore_termination_signals();
     if (log_fd >= 0) close(log_fd);
     sems_destroy();
     munmap(shm, sizeof(SharedState));

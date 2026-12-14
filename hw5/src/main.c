@@ -43,9 +43,9 @@ int main(int argc, char **argv) {
             usage(argv[0]);
             fprintf(stderr,
                 "\nПодкоманды:\n"
-                "  server --port P [опции]         — сервер (клиент-серверная модель)\n"
-                "  client --host H --port P --type node|task --idx N [-l file]\n"
-                "  monitor --host H --port P [-l file]\n"
+                "  server --bind IP --port P [опции] — сервер\n"
+                "  client --host IP --port P --type node|task --idx N [-l file]\n"
+                "  monitor --host IP --port P [-l file] — комплексный наблюдатель\n"
                 "                                  — комплексный клиент (всё состояние)\n"
                 "  cluster [опции]                 — fork/exec воркеров (7-8)\n"
                 "  worker <node|task|sched> <idx>  — воркер для cluster\n"

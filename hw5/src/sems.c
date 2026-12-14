@@ -7,7 +7,7 @@
 #include <errno.h>
 #include <time.h>
 
-int parse_strategy(const char *s)
+Strategies parse_strategy(const char *s)
 {
     if (!strcmp(s, "fcfs")) return FCFS;
     if (!strcmp(s, "prio")) return PRIO;

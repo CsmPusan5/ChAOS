@@ -82,6 +82,7 @@ void create_tasks(void) {
         t->finish_time   = -1;
         t->preempt_count = 0;
         t->restart_count = 0;
+        t->arrived       = 0;
         t->node_count    = 0;
         t->used_mask     = 0;
         for (int k = 0; k < MAX_NODES; k++) {

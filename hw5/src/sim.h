@@ -19,7 +19,9 @@ typedef enum {
 /* ---------- Состояния узлов ---------- */
 typedef enum {
     NODE_OK = 0,
-    NODE_FAILED
+    NODE_FAILED,
+    /* Узел существует в конфигурации, но его клиент сейчас не подключён. */
+    NODE_OFFLINE
 } NodeStatus;
 
 /* ---------- Стратегии планирования ---------- */
@@ -56,6 +58,7 @@ typedef struct {
 
     int  preempt_count;
     int  restart_count;
+    int  arrived;       /* подтверждено сервером поступление задания */
 
     int  node_count;
     unsigned int used_mask;
@@ -165,6 +168,7 @@ void out(const char *s);
 void outf(const char *fmt, ...);
 void delay_ms(int ms);
 void on_signal(int s);
+void ignore_termination_signals(void);
 
 /* ---------- resources.c ---------- */
 int  total_power(void);
@@ -183,6 +187,7 @@ int try_preempt(Task *task, int t);
 int  can_ever_fit(Task *task);
 void status(int t);
 int  all_done(void);
+void fail_expired_tasks(int t);
 void print_summary(void);
 void node_work(Node *n, int t);
 void task_work(Task *task, int t);
@@ -199,7 +204,7 @@ extern int log_fd;
 extern volatile sig_atomic_t client_stop;   /* стоп-флаг клиента/монитора */
 
 /* ---------- sems.c ---------- */
-int         parse_strategy(const char *s);
+Strategies   parse_strategy(const char *s);
 const char *strategy_name(void);
 const char *sem_mode_name(void);
 int         sems_init(int mode);

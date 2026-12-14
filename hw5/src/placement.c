@@ -27,9 +27,10 @@ int try_place_single(Task *task) {
 
 /* ---------- Группа узлов (multi=1) ---------- */
 int try_place_multi(Task *task) {
-    int cand[MAX_NODES], chosen[MAX_NODES];
-    int cores[MAX_NODES], mem[MAX_NODES], pw[MAX_NODES];
-    int nc = 0, nch = 0;
+    int cand[MAX_NODES], nc = 0;
+    int cores[MAX_NODES] = {0};
+    int mem[MAX_NODES] = {0};
+    int pw[MAX_NODES] = {0};
     int free_c = 0, free_m = 0, free_p = 0;
 
     for (int i = 0; i < MAX_NODES; i++) {
@@ -37,71 +38,73 @@ int try_place_multi(Task *task) {
         if (n->status != NODE_OK || !n->multi) continue;
         cand[nc++] = i;
         free_c += n->max_cores - n->used_cores;
-        free_m += n->max_ram   - n->user_ram;
+        free_m += n->max_ram - n->user_ram;
         free_p += n->max_power - n->used_power;
     }
-    if (free_c < task->req_cores) return 0;
-    if (free_m < task->req_ram)   return 0;
-    if (free_p < task->req_power) return 0;
-    if (!power_ok(task->req_power)) return 0;
+    if (free_c < task->req_cores || free_m < task->req_ram ||
+        free_p < task->req_power || !power_ok(task->req_power))
+        return 0;
 
-    for (int a = 0; a < nc; a++)
-        for (int b = a + 1; b < nc; b++)
-            if (center.nodes[cand[b]].max_cores - center.nodes[cand[b]].used_cores >
-                center.nodes[cand[a]].max_cores - center.nodes[cand[a]].used_cores) {
-                int t = cand[a]; cand[a] = cand[b]; cand[b] = t;
+    /* Сначала выбираем узлы с наибольшим свободным числом ядер. */
+    for (int a = 0; a < nc; a++) {
+        for (int b = a + 1; b < nc; b++) {
+            int free_a = center.nodes[cand[a]].max_cores - center.nodes[cand[a]].used_cores;
+            int free_b = center.nodes[cand[b]].max_cores - center.nodes[cand[b]].used_cores;
+            if (free_b > free_a) {
+                int tmp = cand[a]; cand[a] = cand[b]; cand[b] = tmp;
             }
+        }
+    }
 
-    int need = task->req_cores;
-    for (int a = 0; a < nc && need > 0; a++) {
+    int remaining = task->req_cores;
+    for (int a = 0; a < nc && remaining > 0; a++) {
         int i = cand[a];
-        int free = center.nodes[i].max_cores - center.nodes[i].used_cores;
-        int take = free < need ? free : need;
-        if (take <= 0) continue;
-        chosen[nch] = i;
-        cores[nch]  = take;
-        nch++;
-        need -= take;
+        int available = center.nodes[i].max_cores - center.nodes[i].used_cores;
+        int take = available < remaining ? available : remaining;
+        if (take > 0) {
+            cores[i] = take;
+            remaining -= take;
+        }
     }
-    if (need > 0) return 0;
+    if (remaining > 0) return 0;
 
-    int assigned = 0;
-    for (int a = 0; a < nch; a++) {
-        int i = chosen[a];
-        int m = (int)((double)task->req_ram * cores[a] / task->req_cores);
-        int free = center.nodes[i].max_ram - center.nodes[i].user_ram;
-        if (m > free) m = free;
-        mem[a] = m;
-        assigned += m;
+    /* RAM и мощность распределяются независимо по всем подходящим узлам.
+     * Это не теряет ёмкость узла, у которого закончились ядра, но есть RAM/Вт. */
+    remaining = task->req_ram;
+    for (int a = 0; a < nc && remaining > 0; a++) {
+        int i = cand[a];
+        int available = center.nodes[i].max_ram - center.nodes[i].user_ram;
+        int take = available < remaining ? available : remaining;
+        if (take > 0) {
+            mem[i] = take;
+            remaining -= take;
+        }
     }
-    int rem = task->req_ram - assigned;
-    for (int a = 0; a < nch && rem > 0; a++) {
-        int i = chosen[a];
-        int free = center.nodes[i].max_ram - center.nodes[i].user_ram - mem[a];
-        int add = free < rem ? free : rem;
-        mem[a] += add;
-        rem -= add;
-    }
-    if (rem > 0) return 0;
+    if (remaining > 0) return 0;
 
-    for (int a = 0; a < nch; a++) {
-        int i = chosen[a];
-        int p = (int)((double)task->req_power * cores[a] / task->req_cores);
-        int free = center.nodes[i].max_power - center.nodes[i].used_power;
-        if (p > free) return 0;
-        pw[a] = p;
+    remaining = task->req_power;
+    for (int a = 0; a < nc && remaining > 0; a++) {
+        int i = cand[a];
+        int available = center.nodes[i].max_power - center.nodes[i].used_power;
+        int take = available < remaining ? available : remaining;
+        if (take > 0) {
+            pw[i] = take;
+            remaining -= take;
+        }
     }
+    if (remaining > 0) return 0;
 
     alloc_clear(task);
-    for (int a = 0; a < nch; a++) {
-        int i = chosen[a];
-        task->used_mask      |= (1u << i);
-        task->alloc_cores[i]  = cores[a];
-        task->alloc_mem[i]    = mem[a];
-        task->alloc_power[i]  = pw[a];
+    for (int a = 0; a < nc; a++) {
+        int i = cand[a];
+        if (cores[i] == 0 && mem[i] == 0 && pw[i] == 0) continue;
+        task->used_mask |= (1u << i);
+        task->alloc_cores[i] = cores[i];
+        task->alloc_mem[i] = mem[i];
+        task->alloc_power[i] = pw[i];
+        task->node_count++;
     }
-    task->node_count = nch;
-    task->node_id    = -1;
+    task->node_id = -1;
     alloc_take(task);
     return 1;
 }
@@ -113,7 +116,9 @@ int try_place_task(Task *task) {
 
 /* Попытка вытеснения. */
 int try_preempt(Task *task, int t) {
-    if (!allow_preempt || !task->preempt) return 0;
+    /* task->preempt означает, что само задание можно вытеснить.
+     * Для нового задания это свойство не требуется: фильтруются только жертвы. */
+    if (!allow_preempt) return 0;
 
     int victims[MAX_TASKS], nv = 0;
     for (int i = 0; i < MAX_TASKS; i++) {

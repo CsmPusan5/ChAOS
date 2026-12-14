@@ -7,6 +7,14 @@
 
 /* ---------- Выполнимость ---------- */
 int can_ever_fit(Task *task) {
+    if (!task || task->req_cores <= 0 || task->req_ram <= 0 || task->req_power <= 0 ||
+        center.power_limit <= 0 || center.cooling_limit <= 0 || center.pue <= 0.0)
+        return 0;
+    /* Проверяем также общие лимиты центра, а не только сумму мощностей узлов. */
+    if ((double)task->req_power * center.pue > (double)center.power_limit + 1e-9 ||
+        task->req_power > center.cooling_limit)
+        return 0;
+
     int all_cores = 0, all_ram = 0, all_power = 0;
     for (int i = 0; i < MAX_NODES; i++) {
         all_cores += center.nodes[i].max_cores;
@@ -80,16 +88,31 @@ static int cmp_jobs(const void *a, const void *b) {
 }
 
 static void log_start(Task *task, int t) {
-    char lst[128]; size_t p = 0; lst[0] = '\0';
+    /* Строка для группы узлов может быть длиннее 128 байт. Всегда проверяем
+     * результат snprintf до изменения смещения, чтобы не получить выход за
+     * границы буфера при последующих добавлениях. */
+    char lst[512];
+    size_t used = 0;
+    lst[0] = '\0';
+
     for (int i = 0; i < MAX_NODES; i++) {
         if (!(task->used_mask & (1u << i))) continue;
-        p += (size_t)snprintf(lst + p, sizeof lst - p,
-                              "%s%d(%d ядер, %d ГБ, %d Вт)",
-                              p ? ", " : "", center.nodes[i].id,
-                              task->alloc_cores[i], task->alloc_mem[i],
-                              task->alloc_power[i]);
-        if (p >= sizeof lst) break;
+        if (used >= sizeof lst - 1) break;
+
+        int n = snprintf(lst + used, sizeof lst - used,
+                         "%s%d(%d ядер, %d ГБ, %d Вт)",
+                         used ? ", " : "", center.nodes[i].id,
+                         task->alloc_cores[i], task->alloc_mem[i],
+                         task->alloc_power[i]);
+        if (n < 0) break;
+        if ((size_t)n >= sizeof lst - used) {
+            used = sizeof lst - 1;
+            lst[used] = '\0';
+            break;
+        }
+        used += (size_t)n;
     }
+
     outf("[t=%3d] ЗАПУЩЕНО: %s (id=%d) -> %s | режим: %s\n",
          t, task->name, task->id, lst,
          task->node_count > 1 ? "группа узлов" : "один узел");
@@ -113,7 +136,8 @@ void status(int t) {
              n->used_cores, n->max_cores,
              n->user_ram, n->max_ram,
              n->used_power, n->max_power,
-             n->status == NODE_FAILED ? "ОТКАЗ" : "ОК");
+             n->status == NODE_FAILED ? "ОТКАЗ" :
+             n->status == NODE_OFFLINE ? "ОТКЛЮЧЁН" : "ОК");
     }
 
     int tp = total_power();
@@ -149,6 +173,27 @@ int all_done(void) {
     for (int i = 0; i < MAX_TASKS; i++)
         if (tasks[i].status != DONE && tasks[i].status != FAILED) return 0;
     return 1;
+}
+
+/* Завершить просроченные задания до очередного запуска планировщика.
+ * Вызов до scheduler_work предотвращает выделение ресурсов и вытеснение
+ * других заданий заявкой, срок которой уже истёк. */
+void fail_expired_tasks(int t) {
+    for (int j = 0; j < MAX_TASKS; j++) {
+        Task *tk = &tasks[j];
+        if (tk->deadline <= 0 || tk->status == DONE || tk->status == FAILED)
+            continue;
+        if (t <= tk->deadline) continue;
+        if (tk->status == RUNNING) {
+            alloc_give(tk);
+            alloc_clear(tk);
+        }
+        tk->status = FAILED;
+        tk->finish_time = t;
+        stat_failed++;
+        outf("SERVER: [t=%d] task %s просрочен (дедлайн %d)\n",
+             t, tk->name, tk->deadline);
+    }
 }
 
 /* ---------- Итоги ---------- */
@@ -230,6 +275,7 @@ void node_work(Node *n, int t) {
 /* Задание: поступление (если время пришло) и завершение (если досрочно). */
 void task_work(Task *task, int t) {
     if (task->status == WAITING && task->arrival_time == t) {
+        task->arrived = 1;
         if (!can_ever_fit(task)) {
             task->status = FAILED;
             task->finish_time = t;

@@ -30,9 +30,21 @@ gen: all
 fail: all
 	./$(TARGET) -f 0.05 -t 100
 
+test: all
+	./tests/smoke.sh
+
+test-failures: all
+	./tests/failures.sh
+
+test-monitors: all
+	./tests/monitors.sh
+
+local: all
+	./scripts/run_local.sh
+
 clean:
-	rm -rf $(BUILD_DIR) log.log
+	rm -rf $(BUILD_DIR) log.log log_server.log log_monitor.log log_node_*.log log_task_*.log
 
 rebuild: clean all
 
-.PHONY: all run gen fail clean rebuild
+.PHONY: all run gen fail test test-failures test-monitors local clean rebuild
